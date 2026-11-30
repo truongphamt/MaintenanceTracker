@@ -8,7 +8,7 @@ export type { AppState } from '../services/dataService';
 
 type Action =
   | { type: 'ADD_ITEM'; payload: Omit<MaintenanceItem, 'id' | 'createdAt' | 'subItems'> & { id?: string } }
-  | { type: 'UPDATE_ITEM'; payload: { id: string; name: string; category: MaintenanceItem['category'] } }
+  | { type: 'UPDATE_ITEM'; payload: { id: string; name: string; category: MaintenanceItem['category']; notes?: string } }
   | { type: 'DELETE_ITEM'; payload: string }
   | { type: 'ADD_SUB_ITEM'; payload: { itemId: string; name: string; interval?: ServiceInterval; notes?: string } }
   | { type: 'UPDATE_SUB_ITEM'; payload: { itemId: string; subItemId: string; name: string; interval?: ServiceInterval } }
@@ -51,11 +51,20 @@ function reducer(state: AppState, action: Action): AppState {
     case 'UPDATE_ITEM':
       return {
         ...state,
-        items: state.items.map(item =>
-          item.id === action.payload.id
-            ? { ...item, name: action.payload.name, category: action.payload.category }
-            : item
-        ),
+        items: state.items.map(item => {
+          if (item.id !== action.payload.id) return item;
+          const next: MaintenanceItem = {
+            ...item,
+            name: action.payload.name,
+            category: action.payload.category,
+          };
+          if (action.payload.notes !== undefined) {
+            const trimmed = action.payload.notes.trim();
+            if (trimmed) next.notes = trimmed;
+            else delete next.notes;
+          }
+          return next;
+        }),
       };
 
     case 'DELETE_ITEM':

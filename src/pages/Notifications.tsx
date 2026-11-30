@@ -3,7 +3,7 @@ import { Bell, Check, Trash2, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import Modal from '../components/Modal';
-import EmptyState from '../components/EmptyState';
+import PageHeading from '../components/PageHeading';
 import { daysFromNow } from '../utils';
 
 export default function Notifications() {
@@ -14,43 +14,34 @@ export default function Notifications() {
   );
   const unreadCount = notifications.filter(n => !n.read).length;
 
-  if (notifications.length === 0) {
-    return (
-      <EmptyState
-        icon={<Bell size={48} />}
-        title="No Notifications"
-        description="Notifications will appear here when services are due or overdue. Set up service intervals to get automatic reminders."
-      />
-    );
-  }
-
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-lg font-semibold text-gray-900">Notifications</h2>
-          {unreadCount > 0 && (
-            <p className="text-xs text-gray-500">{unreadCount} unread</p>
-          )}
-        </div>
-        <div className="flex gap-2">
-          {unreadCount > 0 && (
+      <PageHeading
+        eyebrow={unreadCount > 0 ? `${unreadCount} unread` : 'No unread'}
+        title="Alerts"
+        action={notifications.length > 0 ? (
+          <div className="flex gap-2">
+            {unreadCount > 0 && (
+              <button
+                onClick={() => notifications.forEach(n => !n.read && dispatch({ type: 'MARK_NOTIFICATION_READ', payload: n.id }))}
+                className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium text-primary-600 hover:bg-primary-50 hover:text-primary-700"
+              >
+                <Check size={14} /> Mark all read
+              </button>
+            )}
             <button
-              onClick={() => notifications.forEach(n => !n.read && dispatch({ type: 'MARK_NOTIFICATION_READ', payload: n.id }))}
-              className="flex items-center gap-1 text-xs text-primary-600 font-medium hover:text-primary-700 px-3 py-1.5 rounded-lg hover:bg-primary-50 transition"
+              onClick={() => setShowClearConfirm(true)}
+              className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium text-gray-500 hover:bg-gray-100 hover:text-danger-600"
             >
-              <Check size={14} /> Mark All Read
+              <Trash2 size={14} /> Clear
             </button>
-          )}
-          <button
-            onClick={() => setShowClearConfirm(true)}
-            className="flex items-center gap-1 text-xs text-gray-500 font-medium hover:text-danger-600 px-3 py-1.5 rounded-lg hover:bg-gray-100 transition"
-          >
-            <Trash2 size={14} /> Clear
-          </button>
-        </div>
-      </div>
+          </div>
+        ) : undefined}
+      />
 
+      {notifications.length === 0 ? (
+        <p className="py-6 text-sm text-gray-500">You're all caught up. Alerts show up when a service is due.</p>
+      ) : (
       <div className="space-y-2">
         {notifications.map(n => {
           const item = state.items.find(i => i.id === n.itemId);
@@ -85,7 +76,7 @@ export default function Notifications() {
                     </span>
                     {item && (
                       <Link
-                        to={`/services?item=${item.id}`}
+                        to={n.subItemId ? `/service/${n.itemId}/${n.subItemId}` : `/items/${item.id}`}
                         className="text-xs text-primary-600 hover:underline flex items-center gap-0.5"
                       >
                         View <ExternalLink size={10} />
@@ -107,6 +98,7 @@ export default function Notifications() {
           );
         })}
       </div>
+      )}
 
       <Modal open={showClearConfirm} onClose={() => setShowClearConfirm(false)} title="Clear All Notifications">
         <div className="space-y-4">

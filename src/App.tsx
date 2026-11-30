@@ -1,8 +1,10 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route, useSearchParams } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
-import ServicesList from './pages/ServicesList';
+import Items from './pages/Items';
+import ItemDetail from './pages/ItemDetail';
+import History from './pages/ServicesList';
 import ServiceDetail from './pages/ServiceDetail';
 import AddItem from './pages/AddItem';
 import Notifications from './pages/Notifications';
@@ -13,6 +15,17 @@ import Settings from './pages/Settings';
 
 const routerBasename = import.meta.env.BASE_URL.replace(/\/$/, '');
 
+function ServicesRedirect() {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams();
+  const item = params.get('item');
+  const period = params.get('period');
+  if (item) next.set('item', item);
+  if (period) next.set('period', period);
+  const qs = next.toString();
+  return <Navigate to={qs ? `/history?${qs}` : '/history'} replace />;
+}
+
 export default function App() {
   return (
     <BrowserRouter basename={routerBasename}>
@@ -20,7 +33,10 @@ export default function App() {
         <Routes>
           <Route element={<Layout />}>
             <Route path="/" element={<Dashboard />} />
-            <Route path="/services" element={<ServicesList />} />
+            <Route path="/items" element={<Items />} />
+            <Route path="/items/:id" element={<ItemDetail />} />
+            <Route path="/history" element={<History />} />
+            <Route path="/services" element={<ServicesRedirect />} />
             <Route path="/service/:itemId/:subId" element={<ServiceDetail />} />
             <Route path="/add" element={<AddItem />} />
             <Route path="/notifications" element={<Notifications />} />

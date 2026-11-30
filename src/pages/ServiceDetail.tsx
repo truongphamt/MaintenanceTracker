@@ -86,8 +86,8 @@ export default function ServiceDetail() {
     return (
       <div className="text-center py-16">
         <p className="text-gray-500">Service not found</p>
-        <Link to="/services" className="text-primary-600 text-sm mt-2 inline-block hover:underline">
-          Back to services
+        <Link to="/history" className="text-primary-600 text-sm mt-2 inline-block hover:underline">
+          Back to history
         </Link>
       </div>
     );
@@ -199,7 +199,7 @@ export default function ServiceDetail() {
 
   const handleDelete = () => {
     dispatch({ type: 'DELETE_SUB_ITEM', payload: { itemId: item.id, subItemId: sub.id } });
-    navigate('/services');
+    navigate(`/items/${item.id}`);
   };
 
   return (

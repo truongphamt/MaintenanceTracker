@@ -53,6 +53,8 @@ export interface MaintenanceItem {
   name: string;
   category: ItemCategory;
   icon?: string;
+  /** Freeform note shown on the item detail screen. */
+  notes?: string;
   subItems: SubItem[];
   createdAt: string;
 }

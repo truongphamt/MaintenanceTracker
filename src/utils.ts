@@ -1,5 +1,79 @@
-import { differenceInDays, parseISO, format, isValid, addDays, addMonths, addYears } from 'date-fns';
+import { differenceInDays, parseISO, format, isValid, addDays, addMonths, addYears, startOfDay } from 'date-fns';
 import type { SubItem, ServiceStatus, MaintenanceItem, ServiceInterval, IntervalUnit } from './types';
+
+export interface HistoryEntry {
+  recordId: string;
+  itemId: string;
+  subId: string;
+  itemName: string;
+  serviceName: string;
+  date: string;
+  notes: string;
+  cost?: number;
+  hasAttachment: boolean;
+}
+
+/** Every completed service record, newest data shape flattened for History and Overview. */
+export function flattenHistory(items: MaintenanceItem[]): HistoryEntry[] {
+  const rows: HistoryEntry[] = [];
+  for (const item of items) {
+    for (const sub of item.subItems) {
+      for (const record of sub.history) {
+        rows.push({
+          recordId: record.id,
+          itemId: item.id,
+          subId: sub.id,
+          itemName: item.name,
+          serviceName: sub.name,
+          date: record.date.slice(0, 10),
+          notes: record.notes ?? '',
+          cost: record.cost,
+          hasAttachment: (record.attachments?.length ?? 0) > 0,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+/** Newest completed work first. Schedules with no history sort last, then by name. */
+export function compareByLastCompleted(a: SubItem, b: SubItem): number {
+  const da = getLastServiceDate(a);
+  const db = getLastServiceDate(b);
+  if (da && db && da !== db) return db.localeCompare(da);
+  if (da && !db) return -1;
+  if (!da && db) return 1;
+  return a.name.localeCompare(b.name);
+}
+
+export function formatMoney(amount: number): string {
+  const hasCents = Math.round(amount * 100) % 100 !== 0;
+  return amount.toLocaleString('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: hasCents ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+export function dateBlock(dateStr: string): { mon: string; day: string } {
+  const d = parseISO(dateStr.slice(0, 10));
+  if (!isValid(d)) return { mon: '', day: '' };
+  return { mon: format(d, 'MMM'), day: format(d, 'dd') };
+}
+
+export function formatMonthLabel(yearMonth: string): string {
+  const d = parseISO(`${yearMonth}-01`);
+  return isValid(d) ? format(d, 'MMMM yyyy') : yearMonth;
+}
+
+/** True when a completed date falls in the last `days` days, including today. */
+export function completedWithinDays(dateStr: string, days: number): boolean {
+  const d = parseISO(dateStr.slice(0, 10));
+  if (!isValid(d)) return false;
+  const age = differenceInDays(startOfDay(new Date()), startOfDay(d));
+  return age >= 0 && age <= days;
+}
 
 export function getLastServiceDate(subItem: SubItem): string | null {
   if (subItem.history.length === 0) return null;

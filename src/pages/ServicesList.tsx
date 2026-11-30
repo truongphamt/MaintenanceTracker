@@ -1,523 +1,384 @@
-import { useState, useMemo, useEffect } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
-import {
-  Wrench, Clock, Calendar, Home, Car, User, ChevronRight,
-  Search, X, List, Plus, ArrowDownAZ, AlertTriangle, RotateCcw, Filter,
-} from 'lucide-react';
+import { useMemo, type ReactNode } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Home, Car, User, Wrench, Search, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import StatusBadge from '../components/StatusBadge';
-import EmptyState from '../components/EmptyState';
-import SortableList, { ReorderButton } from '../components/SortableList';
-import Modal from '../components/Modal';
-import AutoGrowTextarea from '../components/AutoGrowTextarea';
+import PageHeading from '../components/PageHeading';
+import RecordRow from '../components/RecordRow';
+import type { ItemCategory } from '../types';
 import {
-  getServiceStatus,
-  getLastServiceDate,
-  getNextDueDate,
-  formatDate,
-  daysFromNow,
+  completedWithinDays,
+  flattenHistory,
+  formatMoney,
+  formatMonthLabel,
+  type HistoryEntry,
 } from '../utils';
-import type { SubItem, MaintenanceItem, IntervalUnit } from '../types';
 
-interface FlatService {
-  id: string;
-  sub: SubItem;
-  item: MaintenanceItem;
-}
+type Period = 'all' | '30' | '90' | 'year' | 'custom';
+type Price = 'any' | 'has' | 'under50' | 'mid' | 'over200' | 'custom';
+type SortMode = 'newest' | 'oldest' | 'price-desc' | 'price-asc' | 'name';
 
-type StatusFilter = 'all' | 'overdue' | 'due-soon' | 'current' | 'no-history';
-type SortMode = 'default' | 'name' | 'urgency';
-
-const categoryIcons: Record<string, typeof Home> = {
+const categoryIcons: Record<ItemCategory, typeof Home> = {
   home: Home,
   car: Car,
   person: User,
   other: Wrench,
 };
 
-const statusPriority: Record<string, number> = {
-  overdue: 0,
-  'due-soon': 1,
-  current: 2,
-  'no-history': 3,
-};
+const periods: { value: Period; label: string }[] = [
+  { value: 'all', label: 'All time' },
+  { value: '30', label: 'Last 30 days' },
+  { value: '90', label: 'Last 90 days' },
+  { value: 'year', label: 'This year' },
+  { value: 'custom', label: 'Custom range' },
+];
 
-export default function ServicesList() {
-  const { state, dispatch } = useApp();
+const prices: { value: Price; label: string }[] = [
+  { value: 'any', label: 'Any price' },
+  { value: 'has', label: 'Has a price' },
+  { value: 'under50', label: 'Under $50' },
+  { value: 'mid', label: '$50–$200' },
+  { value: 'over200', label: 'Over $200' },
+  { value: 'custom', label: 'Custom range' },
+];
+
+const sorts: { value: SortMode; label: string }[] = [
+  { value: 'newest', label: 'Newest' },
+  { value: 'oldest', label: 'Oldest' },
+  { value: 'price-desc', label: 'Price high to low' },
+  { value: 'price-asc', label: 'Price low to high' },
+  { value: 'name', label: 'Name' },
+];
+
+function isPeriod(value: string | null): value is Period {
+  return periods.some(option => option.value === value);
+}
+
+function isPrice(value: string | null): value is Price {
+  return prices.some(option => option.value === value);
+}
+
+function isSort(value: string | null): value is SortMode {
+  return sorts.some(option => option.value === value);
+}
+
+export default function History() {
+  const { state } = useApp();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const initialItemFilter = searchParams.get('item') || 'all';
-  const [itemFilter, setItemFilter] = useState(initialItemFilter);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [search, setSearch] = useState('');
-  const [sortMode, setSortMode] = useState<SortMode>('default');
-  const [showSortMenu, setShowSortMenu] = useState(false);
-  const [showFilterMenu, setShowFilterMenu] = useState(false);
-  const [reorderMode, setReorderMode] = useState(false);
-  const [showAddService, setShowAddService] = useState(false);
-  const [newServiceItemId, setNewServiceItemId] = useState('');
-  const [newServiceName, setNewServiceName] = useState('');
-  const [newServiceInterval, setNewServiceInterval] = useState('');
-  const [newServiceIntervalUnit, setNewServiceIntervalUnit] = useState<IntervalUnit>('months');
-  const [newServiceNotes, setNewServiceNotes] = useState('');
+  const itemFilter = searchParams.get('item') || 'all';
+  const period: Period = isPeriod(searchParams.get('period')) ? searchParams.get('period') as Period : 'all';
+  const price: Price = isPrice(searchParams.get('price')) ? searchParams.get('price') as Price : 'any';
+  const sort: SortMode = isSort(searchParams.get('sort')) ? searchParams.get('sort') as SortMode : 'newest';
+  const query = searchParams.get('q') || '';
+  const from = searchParams.get('from') || '';
+  const to = searchParams.get('to') || '';
+  const minCost = searchParams.get('min') || '';
+  const maxCost = searchParams.get('max') || '';
+  const year = new Date().getFullYear();
 
-  useEffect(() => {
-    const param = searchParams.get('item');
-    if (param && state.items.some(i => i.id === param)) {
-      setItemFilter(param);
+  const setParam = (key: string, value: string, empty: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (!value || value === empty) next.delete(key);
+    else next.set(key, value);
+    if (key === 'period' && value !== 'custom') {
+      next.delete('from');
+      next.delete('to');
     }
-  }, [searchParams, state.items]);
-
-  const updateItemFilter = (value: string) => {
-    setItemFilter(value);
-    if (value === 'all') {
-      searchParams.delete('item');
-    } else {
-      searchParams.set('item', value);
+    if (key === 'price' && value !== 'custom') {
+      next.delete('min');
+      next.delete('max');
     }
-    setSearchParams(searchParams, { replace: true });
+    setSearchParams(next, { replace: true });
   };
 
-  const allServices: FlatService[] = useMemo(() => {
-    const result: FlatService[] = [];
-    state.items.forEach(item => {
-      item.subItems.forEach(sub => {
-        result.push({ id: `${item.id}-${sub.id}`, sub, item });
-      });
-    });
-    return result;
-  }, [state.items]);
+  const allRecords = useMemo(() => flattenHistory(state.items), [state.items]);
+
+  const counts = useMemo(() => {
+    const byItem = new Map<string, number>();
+    for (const entry of allRecords) {
+      byItem.set(entry.itemId, (byItem.get(entry.itemId) ?? 0) + 1);
+    }
+    return byItem;
+  }, [allRecords]);
 
   const filtered = useMemo(() => {
-    let result = allServices;
+    const q = query.trim().toLowerCase();
+    const min = minCost === '' ? null : Number(minCost);
+    const max = maxCost === '' ? null : Number(maxCost);
 
-    if (itemFilter !== 'all') {
-      result = result.filter(s => s.item.id === itemFilter);
-    }
-
-    if (statusFilter !== 'all') {
-      result = result.filter(s => getServiceStatus(s.sub) === statusFilter);
-    }
-
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      result = result.filter(s =>
-        s.sub.name.toLowerCase().includes(q) ||
-        s.item.name.toLowerCase().includes(q)
-      );
-    }
-
-    if (sortMode === 'name') {
-      result = [...result].sort((a, b) => a.sub.name.localeCompare(b.sub.name));
-    } else if (sortMode === 'urgency') {
-      result = [...result].sort((a, b) => {
-        const statusA = getServiceStatus(a.sub);
-        const statusB = getServiceStatus(b.sub);
-        const pa = statusPriority[statusA] ?? 9;
-        const pb = statusPriority[statusB] ?? 9;
-        if (pa !== pb) return pa - pb;
-
-        if (statusA === 'current') {
-          const la = getLastServiceDate(a.sub);
-          const lb = getLastServiceDate(b.sub);
-          if (la && lb) return new Date(lb).getTime() - new Date(la).getTime();
-          if (la) return -1;
-          if (lb) return 1;
-          return 0;
-        }
-
-        if (statusA === 'no-history') return 0;
-
-        const da = getNextDueDate(a.sub);
-        const db = getNextDueDate(b.sub);
-        if (da && db) return new Date(da).getTime() - new Date(db).getTime();
-        if (da) return -1;
-        if (db) return 1;
-        return 0;
-      });
-    }
-
-    return result;
-  }, [allServices, itemFilter, statusFilter, search, sortMode]);
-
-  const statusCounts = useMemo(() => {
-    const source = itemFilter === 'all' ? allServices : allServices.filter(s => s.item.id === itemFilter);
-    const counts = { overdue: 0, 'due-soon': 0, current: 0, 'no-history': 0 };
-    source.forEach(s => {
-      const st = getServiceStatus(s.sub);
-      if (st in counts) counts[st as keyof typeof counts]++;
+    const rows = allRecords.filter(entry => {
+      if (itemFilter !== 'all' && entry.itemId !== itemFilter) return false;
+      if (q) {
+        const hay = `${entry.serviceName} ${entry.itemName} ${entry.notes}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (!matchesPeriod(entry, period, from, to, year)) return false;
+      if (!matchesPrice(entry, price, min, max)) return false;
+      return true;
     });
-    return counts;
-  }, [allServices, itemFilter]);
 
-  const activeItem = itemFilter !== 'all' ? state.items.find(i => i.id === itemFilter) : null;
+    rows.sort((a, b) => compareEntries(a, b, sort));
+    return rows;
+  }, [allRecords, itemFilter, query, period, from, to, year, price, minCost, maxCost, sort]);
 
-  const handleAddService = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newServiceName.trim() || !newServiceItemId) return;
-    const trimmedNotes = newServiceNotes.trim();
-    const intervalValue = newServiceInterval ? parseInt(newServiceInterval) : NaN;
-    const interval = Number.isFinite(intervalValue) && intervalValue > 0
-      ? { value: intervalValue, unit: newServiceIntervalUnit }
-      : undefined;
-    dispatch({
-      type: 'ADD_SUB_ITEM',
-      payload: {
-        itemId: newServiceItemId,
-        name: newServiceName.trim(),
-        interval,
-        notes: trimmedNotes ? trimmedNotes : undefined,
-      },
-    });
-    setNewServiceName('');
-    setNewServiceInterval('');
-    setNewServiceIntervalUnit('months');
-    setNewServiceNotes('');
-    setNewServiceItemId('');
-    setShowAddService(false);
-  };
+  const total = filtered.reduce((sum, entry) => sum + (entry.cost ?? 0), 0);
+  const filtersActive = query.trim() !== ''
+    || itemFilter !== 'all'
+    || period !== 'all'
+    || price !== 'any'
+    || sort !== 'newest'
+    || from !== ''
+    || to !== ''
+    || minCost !== ''
+    || maxCost !== '';
 
-  const openAddService = () => {
-    const defaultItem = itemFilter !== 'all' ? itemFilter : (state.items[0]?.id || '');
-    setNewServiceItemId(defaultItem);
-    setNewServiceName('');
-    setNewServiceInterval('');
-    setNewServiceIntervalUnit('months');
-    setNewServiceNotes('');
-    setShowAddService(true);
-  };
+  const groups = useMemo(() => {
+    if (sort !== 'newest' && sort !== 'oldest') return null;
+    const map = new Map<string, HistoryEntry[]>();
+    for (const entry of filtered) {
+      const key = entry.date.slice(0, 7);
+      const list = map.get(key) ?? [];
+      list.push(entry);
+      map.set(key, list);
+    }
+    const keys = [...map.keys()].sort();
+    if (sort === 'newest') keys.reverse();
+    return keys.map(key => ({
+      key,
+      label: formatMonthLabel(key),
+      entries: map.get(key) ?? [],
+      total: (map.get(key) ?? []).reduce((sum, entry) => sum + (entry.cost ?? 0), 0),
+    }));
+  }, [filtered, sort]);
 
-  if (state.items.length === 0) {
-    return (
-      <EmptyState
-        icon={<List size={48} />}
-        title="No Items Yet"
-        description="Add your first item, then track its services here."
-        action={
-          <button
-            onClick={() => navigate('/add')}
-            className="bg-primary-600 text-white px-6 py-2.5 rounded-lg text-sm font-medium hover:bg-primary-700 transition"
-          >
-            Add Item
-          </button>
-        }
-      />
-    );
-  }
+  const clearFilters = () => setSearchParams({}, { replace: true });
+
+  const activeItem = itemFilter !== 'all' ? state.items.find(item => item.id === itemFilter) : null;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-gray-900">
-          {activeItem ? `${activeItem.name} Services` : 'All Services'}
-        </h2>
-        <button
-          onClick={openAddService}
-          className="flex items-center gap-1.5 bg-primary-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary-700 transition shadow-sm"
-        >
-          <Plus size={16} />
-          Add Service
-        </button>
-      </div>
+    <div>
+      <PageHeading
+        eyebrow={activeItem ? activeItem.name : 'All items'}
+        title="History"
+      />
 
-      {/* Search */}
-      <div className="relative">
-        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-        <input
-          type="text"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder="Search services..."
-          className="w-full pl-9 pr-9 py-2.5 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none bg-white"
-        />
-        {search && (
-          <button onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-            <X size={16} />
-          </button>
+      <div className="space-y-3 py-4">
+        <div className="relative">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={event => setParam('q', event.target.value, '')}
+            placeholder="Search services, items, notes"
+            className="w-full rounded-xl border border-gray-300 bg-white py-2.5 pl-9 pr-9 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+          />
+          {query && (
+            <button type="button" onClick={() => setParam('q', '', '')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600" aria-label="Clear search">
+              <X size={16} />
+            </button>
+          )}
+        </div>
+
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+          <Chip active={itemFilter === 'all'} onClick={() => setParam('item', 'all', 'all')}>
+            All items
+            <span className="text-gray-400">({allRecords.length})</span>
+          </Chip>
+          {state.items.map(item => {
+            const Icon = categoryIcons[item.category] || Wrench;
+            return (
+              <Chip
+                key={item.id}
+                active={itemFilter === item.id}
+                onClick={() => setParam('item', itemFilter === item.id ? 'all' : item.id, 'all')}
+              >
+                <Icon size={12} />
+                {item.name}
+                <span className="text-gray-400">({counts.get(item.id) ?? 0})</span>
+              </Chip>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-xs font-medium text-gray-500">
+            When
+            <select
+              value={period}
+              onChange={event => setParam('period', event.target.value, 'all')}
+              className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+            >
+              {periods.map(option => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-xs font-medium text-gray-500">
+            Price
+            <select
+              value={price}
+              onChange={event => setParam('price', event.target.value, 'any')}
+              className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+            >
+              {prices.map(option => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {period === 'custom' && (
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block min-w-0 text-xs font-medium text-gray-500">
+              From
+              <input type="date" value={from} onChange={event => setParam('from', event.target.value, '')} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500" />
+            </label>
+            <label className="block min-w-0 text-xs font-medium text-gray-500">
+              To
+              <input type="date" value={to} onChange={event => setParam('to', event.target.value, '')} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500" />
+            </label>
+          </div>
+        )}
+
+        {price === 'custom' && (
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-xs font-medium text-gray-500">
+              Min
+              <input type="number" min="0" step="0.01" inputMode="decimal" value={minCost} onChange={event => setParam('min', event.target.value, '')} placeholder="0" className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500" />
+            </label>
+            <label className="block text-xs font-medium text-gray-500">
+              Max
+              <input type="number" min="0" step="0.01" inputMode="decimal" value={maxCost} onChange={event => setParam('max', event.target.value, '')} placeholder="Any" className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500" />
+            </label>
+          </div>
         )}
       </div>
 
-      {/* Item filter chips */}
-      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
-        <button
-          onClick={() => updateItemFilter('all')}
-          className={`px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap transition ${
-            itemFilter === 'all'
-              ? 'bg-primary-50 text-primary-700 border-primary-300'
-              : 'bg-white text-gray-500 border-gray-200'
-          }`}
-        >
-          All Items
-        </button>
-        {state.items.map(item => {
-          const Icon = categoryIcons[item.category] || Wrench;
-          return (
-            <button
-              key={item.id}
-              onClick={() => updateItemFilter(itemFilter === item.id ? 'all' : item.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap transition ${
-                itemFilter === item.id
-                  ? 'bg-primary-50 text-primary-700 border-primary-300'
-                  : 'bg-white text-gray-500 border-gray-200'
-              }`}
-            >
-              <Icon size={12} />
-              {item.name}
-              <span className="text-gray-400">({item.subItems.length})</span>
+      <div className="flex items-center justify-between gap-3 border-y-2 border-gray-200 py-2.5">
+        <span className="text-sm text-gray-700">
+          <strong className="font-extrabold text-gray-900">{filtered.length}</strong>
+          {' · '}
+          {formatMoney(total)}
+        </span>
+        <div className="flex items-center gap-2">
+          <label className="sr-only" htmlFor="history-sort">Sort</label>
+          <select
+            id="history-sort"
+            value={sort}
+            onChange={event => setParam('sort', event.target.value, 'newest')}
+            className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-xs font-medium text-gray-700 outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+          >
+            {sorts.map(option => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+          {filtersActive && (
+            <button type="button" onClick={clearFilters} className="text-xs font-medium text-primary-700 hover:underline">
+              Clear
             </button>
-          );
-        })}
-      </div>
-
-      <div className="flex items-center justify-end gap-1.5">
-        <div className="flex items-center gap-1.5">
-          <div className="relative">
-            <button
-              onClick={() => { setShowFilterMenu(!showFilterMenu); setShowSortMenu(false); }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition shrink-0 ${
-                statusFilter !== 'all'
-                  ? 'bg-primary-100 text-primary-700 border border-primary-300'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 border border-transparent'
-              }`}
-            >
-              <Filter size={14} />
-              {statusFilter === 'all' ? 'Filter' : statusFilter === 'due-soon' ? 'Due Soon' : statusFilter === 'no-history' ? 'No History' : statusFilter === 'overdue' ? 'Overdue' : 'Current'}
-            </button>
-            {showFilterMenu && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setShowFilterMenu(false)} />
-                <div className="absolute right-0 top-full mt-1 bg-white rounded-xl border border-gray-200 shadow-lg z-50 w-44 overflow-hidden">
-                  {([
-                    { key: 'all', label: 'All', count: statusCounts.overdue + statusCounts['due-soon'] + statusCounts.current + statusCounts['no-history'] },
-                    { key: 'overdue', label: 'Overdue', count: statusCounts.overdue },
-                    { key: 'due-soon', label: 'Due Soon', count: statusCounts['due-soon'] },
-                    { key: 'current', label: 'Current', count: statusCounts.current },
-                    { key: 'no-history', label: 'No History', count: statusCounts['no-history'] },
-                  ] as const).map(f => (
-                    <button
-                      key={f.key}
-                      onClick={() => { setStatusFilter(f.key); setShowFilterMenu(false); }}
-                      className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs text-left transition ${
-                        statusFilter === f.key ? 'bg-primary-50 text-primary-700 font-semibold' : 'text-gray-700 hover:bg-gray-50'
-                      }`}
-                    >
-                      <span>{f.label}</span>
-                      <span className="text-gray-400">{f.count}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-          <div className="relative">
-            <button
-              onClick={() => { setShowSortMenu(!showSortMenu); setShowFilterMenu(false); }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition shrink-0 ${
-                sortMode !== 'default'
-                  ? 'bg-primary-100 text-primary-700 border border-primary-300'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 border border-transparent'
-              }`}
-            >
-              <ArrowDownAZ size={14} />
-              {sortMode === 'default' ? 'Sort' : sortMode === 'name' ? 'A-Z' : 'Urgent'}
-            </button>
-            {showSortMenu && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setShowSortMenu(false)} />
-                <div className="absolute right-0 top-full mt-1 bg-white rounded-xl border border-gray-200 shadow-lg z-50 w-44 overflow-hidden">
-                  <button
-                    onClick={() => { setSortMode('name'); setShowSortMenu(false); }}
-                    className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 text-xs text-left transition ${
-                      sortMode === 'name' ? 'bg-primary-50 text-primary-700 font-semibold' : 'text-gray-700 hover:bg-gray-50'
-                    }`}
-                  >
-                    <ArrowDownAZ size={14} />
-                    Sort by Name
-                  </button>
-                  <button
-                    onClick={() => { setSortMode('urgency'); setShowSortMenu(false); }}
-                    className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 text-xs text-left transition ${
-                      sortMode === 'urgency' ? 'bg-primary-50 text-primary-700 font-semibold' : 'text-gray-700 hover:bg-gray-50'
-                    }`}
-                  >
-                    <AlertTriangle size={14} />
-                    Sort by Urgency
-                  </button>
-                  {sortMode !== 'default' && (
-                    <button
-                      onClick={() => { setSortMode('default'); setShowSortMenu(false); }}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-xs text-left text-gray-500 hover:bg-gray-50 border-t border-gray-100 transition"
-                    >
-                      <RotateCcw size={14} />
-                      Reset to Default
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-          <ReorderButton active={reorderMode} onToggle={() => setReorderMode(!reorderMode)} itemCount={filtered.length} />
-        </div>
-      </div>
-
-      {/* Services list */}
-      {filtered.length === 0 ? (
-        <div className="text-center py-10">
-          {allServices.length === 0 ? (
-            <>
-              <p className="text-sm text-gray-500">No services yet for your items.</p>
-              <button
-                onClick={openAddService}
-                className="text-sm text-primary-600 mt-1 hover:underline"
-              >
-                Add your first service
-              </button>
-            </>
-          ) : (
-            <>
-              <p className="text-sm text-gray-500">No services match your filters.</p>
-              <button
-                onClick={() => { setSearch(''); setStatusFilter('all'); updateItemFilter('all'); setSortMode('default'); }}
-                className="text-sm text-primary-600 mt-1 hover:underline"
-              >
-                Clear all filters
-              </button>
-            </>
           )}
         </div>
-      ) : (
-        <SortableList
-          isReorderMode={reorderMode}
-          showButton={false}
-          items={filtered}
-          onReorder={() => {}}
-          className="space-y-2"
-          renderItem={({ sub, item }) => {
-            const status = getServiceStatus(sub);
-            const lastDate = getLastServiceDate(sub);
-            const nextDue = getNextDueDate(sub);
-            const Icon = categoryIcons[item.category] || Wrench;
+      </div>
 
-            return (
-              <div
-                onClick={() => navigate(`/service/${item.id}/${sub.id}`)}
-                className="flex items-center gap-3 bg-white rounded-xl border border-gray-200 p-3.5 hover:border-primary-300 transition active:bg-gray-50 cursor-pointer"
-              >
-                <div className={`p-2 rounded-lg shrink-0 ${
-                  item.category === 'home' ? 'bg-blue-50 text-blue-600' :
-                  item.category === 'car' ? 'bg-purple-50 text-purple-600' :
-                  item.category === 'person' ? 'bg-emerald-50 text-emerald-600' :
-                  'bg-gray-100 text-gray-600'
-                }`}>
-                  <Icon size={18} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-0.5">
-                    <span className="font-medium text-gray-900 text-sm truncate">{sub.name}</span>
-                    <StatusBadge status={status} />
-                  </div>
-                  <div className="flex items-center gap-3 text-xs text-gray-500">
-                    <span className="truncate text-gray-400">{item.name}</span>
-                    {lastDate && (
-                      <span className="flex items-center gap-1 shrink-0">
-                        <Clock size={11} />
-                        {formatDate(lastDate)}
-                      </span>
-                    )}
-                    {nextDue && (
-                      <span className={`flex items-center gap-1 shrink-0 ${
-                        daysFromNow(nextDue) < 0 ? 'text-danger-600 font-medium' :
-                        daysFromNow(nextDue) <= 30 ? 'text-warning-600' : ''
-                      }`}>
-                        <Calendar size={11} />
-                        {formatDate(nextDue)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <ChevronRight size={16} className="text-gray-300 shrink-0" />
-              </div>
-            );
-          }}
-        />
-      )}
-
-      <p className="text-xs text-gray-400 text-center pt-1">
-        {filtered.length} of {allServices.length} services
-      </p>
-
-      {/* Add Service Modal */}
-      <Modal open={showAddService} onClose={() => setShowAddService(false)} title="Add Service">
-        <form onSubmit={handleAddService} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Parent Item *</label>
-            <select
-              value={newServiceItemId}
-              onChange={e => setNewServiceItemId(e.target.value)}
-              className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
-              required
-            >
-              <option value="">Select an item...</option>
-              {state.items.map(it => (
-                <option key={it.id} value={it.id}>{it.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Service Name *</label>
-            <input
-              type="text"
-              value={newServiceName}
-              onChange={e => setNewServiceName(e.target.value)}
-              placeholder="e.g. Oil Change, Roof Inspection"
-              className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
-              autoFocus
-              required
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Repeat Every
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="number"
-                min="1"
-                value={newServiceInterval}
-                onChange={e => setNewServiceInterval(e.target.value)}
-                placeholder="e.g. 6"
-                className="flex-1 px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
-              />
-              <select
-                value={newServiceIntervalUnit}
-                onChange={e => setNewServiceIntervalUnit(e.target.value as IntervalUnit)}
-                className="px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none bg-white"
-              >
-                <option value="days">Days</option>
-                <option value="months">Months</option>
-                <option value="years">Years</option>
-              </select>
+      {filtered.length === 0 ? (
+        <div className="py-8">
+          <p className="text-lg font-extrabold text-gray-900">
+            {allRecords.length === 0 ? 'Nothing logged yet' : 'No matching services'}
+          </p>
+          <p className="mt-1 text-sm text-gray-500">
+            {allRecords.length === 0
+              ? 'Completed services show up here after you log them.'
+              : 'Try another search, or widen the date and price.'}
+          </p>
+          {filtersActive && (
+            <button type="button" onClick={clearFilters} className="mt-3 text-sm text-primary-600 hover:underline">
+              Clear filters
+            </button>
+          )}
+        </div>
+      ) : groups ? (
+        groups.map(group => (
+          <section key={group.key}>
+            <div className="flex items-center justify-between border-b border-gray-200 pb-1.5 pt-5">
+              <h2 className="text-sm font-semibold text-gray-900">{group.label}</h2>
+              <span className="text-xs tabular-nums text-gray-500">{formatMoney(group.total)}</span>
             </div>
-            <p className="text-[11px] text-gray-400 mt-1">Auto-calculates the next due date from the last service.</p>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Notes
-            </label>
-            <AutoGrowTextarea
-              value={newServiceNotes}
-              onChange={e => setNewServiceNotes(e.target.value)}
-              placeholder="Any details to remember about this service..."
-              minRows={4}
-              className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none resize-none"
+            {group.entries.map(entry => (
+              <RecordRow
+                key={`${entry.itemId}-${entry.subId}-${entry.recordId}`}
+                entry={entry}
+                onOpen={() => navigate(`/service/${entry.itemId}/${entry.subId}`)}
+              />
+            ))}
+          </section>
+        ))
+      ) : (
+        <div className="pt-2">
+          {filtered.map(entry => (
+            <RecordRow
+              key={`${entry.itemId}-${entry.subId}-${entry.recordId}`}
+              entry={entry}
+              onOpen={() => navigate(`/service/${entry.itemId}/${entry.subId}`)}
             />
-          </div>
-          <button type="submit" className="w-full bg-primary-600 text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-primary-700 transition">
-            Add Service
-          </button>
-        </form>
-      </Modal>
+          ))}
+        </div>
+      )}
     </div>
   );
+}
+
+function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+        active ? 'border-primary-300 bg-primary-50 text-primary-700' : 'border-gray-200 bg-white text-gray-500'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function matchesPeriod(entry: HistoryEntry, period: Period, from: string, to: string, year: number): boolean {
+  if (period === '30') return completedWithinDays(entry.date, 30);
+  if (period === '90') return completedWithinDays(entry.date, 90);
+  if (period === 'year') return entry.date.startsWith(String(year));
+  if (period === 'custom') {
+    if (from && entry.date < from) return false;
+    if (to && entry.date > to) return false;
+  }
+  return true;
+}
+
+function matchesPrice(entry: HistoryEntry, price: Price, min: number | null, max: number | null): boolean {
+  const cost = entry.cost;
+  const hasCost = cost != null && !Number.isNaN(cost);
+  if (price === 'any') return true;
+  if (price === 'has') return hasCost;
+  if (!hasCost || cost == null) return false;
+  if (price === 'under50') return cost < 50;
+  if (price === 'mid') return cost >= 50 && cost <= 200;
+  if (price === 'over200') return cost > 200;
+  if (min != null && !Number.isNaN(min) && cost < min) return false;
+  if (max != null && !Number.isNaN(max) && cost > max) return false;
+  return true;
+}
+
+function compareEntries(a: HistoryEntry, b: HistoryEntry, sort: SortMode): number {
+  if (sort === 'oldest') return a.date.localeCompare(b.date) || a.recordId.localeCompare(b.recordId);
+  if (sort === 'name') return a.serviceName.localeCompare(b.serviceName) || b.date.localeCompare(a.date);
+  if (sort === 'price-desc' || sort === 'price-asc') {
+    const av = a.cost == null || Number.isNaN(a.cost) ? null : a.cost;
+    const bv = b.cost == null || Number.isNaN(b.cost) ? null : b.cost;
+    if (av == null && bv == null) return b.date.localeCompare(a.date);
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    const diff = sort === 'price-desc' ? bv - av : av - bv;
+    if (diff !== 0) return diff;
+    return b.date.localeCompare(a.date);
+  }
+  return b.date.localeCompare(a.date) || b.recordId.localeCompare(a.recordId);
 }

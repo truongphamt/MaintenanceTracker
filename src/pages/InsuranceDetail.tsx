@@ -5,6 +5,7 @@ import {
   Phone, User, FileText, DollarSign, Calendar, Hash, AlertTriangle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import ImageViewer from '../components/ImageViewer';
 import Modal from '../components/Modal';
 import SwipeRow from '../components/SwipeRow';
 import { formatDate, daysFromNow } from '../utils';
@@ -113,21 +114,18 @@ export default function InsuranceDetail() {
       {/* Card image */}
       {policy.cardImageData && (
         <button
+          type="button"
           onClick={() => setShowImage(true)}
-          className="w-full bg-white rounded-xl border border-gray-200 overflow-hidden hover:border-primary-300 transition group"
+          className="w-full overflow-hidden rounded-xl border border-gray-200 bg-white text-left transition hover:border-primary-300"
         >
-          <div className="relative">
-            <img
-              src={policy.cardImageData}
-              alt="Insurance card"
-              className="w-full h-auto object-contain max-h-56"
-            />
-            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition flex items-center justify-center">
-              <span className="bg-white/90 text-gray-700 text-xs font-medium px-3 py-1.5 rounded-full opacity-0 group-hover:opacity-100 transition shadow">
-                Tap to enlarge
-              </span>
-            </div>
-          </div>
+          <img
+            src={policy.cardImageData}
+            alt="Insurance card"
+            className="max-h-56 w-full object-contain"
+          />
+          <span className="block border-t border-gray-100 px-4 py-2 text-center text-xs font-medium text-primary-700">
+            Tap to view full screen
+          </span>
         </button>
       )}
 
@@ -191,7 +189,7 @@ export default function InsuranceDetail() {
           {linkedItems.map(li => (
             <Link
               key={li!.id}
-              to={`/services?item=${li!.id}`}
+              to={`/items/${li!.id}`}
               className="flex items-center gap-3 bg-primary-50 rounded-xl border border-primary-200 p-4 hover:bg-primary-100 transition"
             >
               <Shield size={16} className="text-primary-600" />
@@ -205,12 +203,11 @@ export default function InsuranceDetail() {
         </div>
       )}
 
-      {/* Full-size image modal */}
-      <Modal open={showImage} onClose={() => setShowImage(false)} title="Insurance Card">
-        {policy.cardImageData && (
-          <img src={policy.cardImageData} alt="Insurance card" className="w-full h-auto rounded-lg" />
-        )}
-      </Modal>
+      <ImageViewer
+        src={showImage ? policy.cardImageData ?? null : null}
+        alt="Insurance card"
+        onClose={() => setShowImage(false)}
+      />
 
       {/* Delete modal */}
       <Modal open={showDelete} onClose={() => setShowDelete(false)} title="Delete Policy">

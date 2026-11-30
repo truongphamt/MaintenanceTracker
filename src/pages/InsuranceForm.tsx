@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, Camera, Upload, Loader2, CheckCircle2, AlertCircle,
   Home, Car, Heart, Activity, Wrench, X,
@@ -7,6 +7,7 @@ import {
 import Tesseract from 'tesseract.js';
 import { useApp } from '../context/AppContext';
 import AutoGrowTextarea from '../components/AutoGrowTextarea';
+import ImageViewer from '../components/ImageViewer';
 import type { InsuranceType, InsurancePolicy } from '../types';
 
 const typeOptions: { value: InsuranceType; label: string; icon: typeof Home }[] = [
@@ -147,8 +148,10 @@ function parseOcrText(text: string, _form: FormData): Partial<FormData> {
 
 export default function InsuranceForm() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { state, dispatch } = useApp();
+  const presetItemId = searchParams.get('item') ?? '';
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
@@ -177,9 +180,13 @@ export default function InsuranceForm() {
         linkedItemIds: existingPolicy.linkedItemIds || [],
       };
     }
-    return emptyForm;
+    const linked = presetItemId && state.items.some(item => item.id === presetItemId)
+      ? [presetItemId]
+      : [];
+    return { ...emptyForm, linkedItemIds: linked };
   });
 
+  const [cardViewer, setCardViewer] = useState(false);
   const [ocrStatus, setOcrStatus] = useState<'idle' | 'processing' | 'done' | 'error'>('idle');
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrExtracted, setOcrExtracted] = useState<string[]>([]);
@@ -275,11 +282,13 @@ export default function InsuranceForm() {
         type: 'UPDATE_POLICY',
         payload: { ...payload, id: existingPolicy.id, createdAt: existingPolicy.createdAt } as InsurancePolicy,
       });
-    } else {
-      dispatch({ type: 'ADD_POLICY', payload });
+      navigate(-1);
+      return;
     }
 
-    navigate('/insurance');
+    dispatch({ type: 'ADD_POLICY', payload });
+    if (presetItemId) navigate(`/items/${presetItemId}`);
+    else navigate('/insurance');
   };
 
   const inputClass = 'w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none';
@@ -389,11 +398,21 @@ export default function InsuranceForm() {
 
         {form.cardImageData && (
           <div className="relative">
-            <img src={form.cardImageData} alt="Uploaded card" className="w-full h-auto rounded-lg border border-gray-200 max-h-40 object-contain bg-white" />
+            <button
+              type="button"
+              onClick={() => setCardViewer(true)}
+              className="block w-full overflow-hidden rounded-lg border border-gray-200 bg-white text-left"
+            >
+              <img src={form.cardImageData} alt="Uploaded card" className="max-h-40 w-full object-contain" />
+              <span className="block border-t border-gray-100 px-3 py-1.5 text-center text-xs font-medium text-primary-700">
+                Tap to view full screen
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => update('cardImageData', '')}
-              className="absolute top-2 right-2 bg-white/90 rounded-full p-1 shadow text-gray-500 hover:text-danger-600"
+              aria-label="Remove card image"
+              className="absolute top-2 right-2 rounded-full bg-white/90 p-1 text-gray-500 shadow hover:text-danger-600"
             >
               <X size={14} />
             </button>
@@ -549,6 +568,11 @@ export default function InsuranceForm() {
           {isEditing ? 'Save Changes' : 'Add Policy'}
         </button>
       </form>
+      <ImageViewer
+        src={cardViewer ? form.cardImageData || null : null}
+        alt="Insurance card"
+        onClose={() => setCardViewer(false)}
+      />
     </div>
   );
 }
