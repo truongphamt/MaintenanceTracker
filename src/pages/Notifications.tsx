@@ -103,6 +103,7 @@ export default function Notifications() {
       <Modal open={showClearConfirm} onClose={() => setShowClearConfirm(false)} title="Clear All Notifications">
         <div className="space-y-4">
           <p className="text-sm text-gray-600">Are you sure you want to clear all {notifications.length} notification{notifications.length !== 1 ? 's' : ''}? This cannot be undone.</p>
+          <p className="text-sm text-gray-600">Recurring services that are due will move to their next date without being logged as completed. One-time services stay scheduled.</p>
           <div className="flex gap-3">
             <button onClick={() => setShowClearConfirm(false)} className="flex-1 py-2.5 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition">Cancel</button>
             <button onClick={() => { dispatch({ type: 'CLEAR_NOTIFICATIONS' }); setShowClearConfirm(false); }} className="flex-1 py-2.5 bg-danger-600 text-white rounded-lg text-sm font-semibold hover:bg-danger-500 transition">Clear All</button>

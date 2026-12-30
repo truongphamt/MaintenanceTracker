@@ -22,7 +22,10 @@ export interface ScheduledService {
   id: string;
   dueDate: string;
   notes: string;
+  /** True once its alert was cleared, so the same alert is not raised again. */
   notified: boolean;
+  /** Created by moving a recurring service forward, not entered by the user. */
+  auto?: boolean;
 }
 
 export type ServiceStatus = 'current' | 'due-soon' | 'overdue' | 'no-history';

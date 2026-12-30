@@ -1,6 +1,14 @@
 import { createContext, useContext, useReducer, useEffect, type ReactNode } from 'react';
-import type { MaintenanceItem, Notification, InsurancePolicy, Attachment, ServiceInterval } from '../types';
-import { generateId, getNextDueDate, formatDate } from '../utils';
+import type { MaintenanceItem, Notification, InsurancePolicy, Attachment, ServiceInterval, SubItem } from '../types';
+import {
+  clearCompletedSchedules,
+  clearDueAlert,
+  formatDate,
+  generateId,
+  getNextDueDate,
+  isWithinWarningCap,
+  removeScheduledService,
+} from '../utils';
 import { localDataService, localDataServiceSync } from '../services/localDataService';
 import type { AppState } from '../services/dataService';
 
@@ -31,6 +39,32 @@ type Action =
   | { type: 'REORDER_SUB_ITEMS'; payload: { itemId: string; subItemIds: string[] } }
   | { type: 'REORDER_POLICIES'; payload: string[] }
   | { type: 'LOAD_STATE'; payload: AppState };
+
+const ALERT_DAYS = 14;
+
+/** Updates one service and drops its alerts that no longer match the next due date. */
+function updateSchedule(
+  state: AppState,
+  itemId: string,
+  subItemId: string,
+  update: (sub: SubItem) => SubItem,
+): AppState {
+  const sub = state.items.find(i => i.id === itemId)?.subItems.find(s => s.id === subItemId);
+  if (!sub) return state;
+  const updated = update(sub);
+  const nextDue = getNextDueDate(updated);
+  return {
+    ...state,
+    items: state.items.map(item =>
+      item.id === itemId
+        ? { ...item, subItems: item.subItems.map(si => si.id === subItemId ? updated : si) }
+        : item
+    ),
+    notifications: state.notifications.filter(
+      n => n.itemId !== itemId || n.subItemId !== subItemId || n.dueDate === nextDue
+    ),
+  };
+}
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -129,32 +163,15 @@ function reducer(state: AppState, action: Action): AppState {
         notifications: state.notifications.filter(n => n.subItemId !== action.payload.subItemId),
       };
 
-    case 'ADD_SERVICE_RECORD':
-      return {
-        ...state,
-        items: state.items.map(item =>
-          item.id === action.payload.itemId
-            ? {
-                ...item,
-                subItems: item.subItems.map(si =>
-                  si.id === action.payload.subItemId
-                    ? {
-                        ...si,
-                        history: [...si.history, {
-                          id: generateId(),
-                          date: action.payload.date,
-                          notes: action.payload.notes,
-                          performedBy: action.payload.performedBy,
-                          cost: action.payload.cost,
-                          attachments: action.payload.attachments,
-                        }],
-                      }
-                    : si
-                ),
-              }
-            : item
-        ),
-      };
+    case 'ADD_SERVICE_RECORD': {
+      const { itemId, subItemId, ...record } = action.payload;
+      return updateSchedule(state, itemId, subItemId, sub =>
+        clearCompletedSchedules(
+          { ...sub, history: [...sub.history, { id: generateId(), ...record }] },
+          record.date,
+        )
+      );
+    }
 
     case 'LOG_NEW_SERVICE':
       return {
@@ -289,7 +306,8 @@ function reducer(state: AppState, action: Action): AppState {
                   si.id === action.payload.subItemId
                     ? {
                         ...si,
-                        scheduled: [...si.scheduled, {
+                        // A date the user picks overrides an automatic one.
+                        scheduled: [...si.scheduled.filter(s => !s.auto), {
                           id: generateId(),
                           dueDate: action.payload.dueDate,
                           notes: action.payload.notes,
@@ -303,22 +321,10 @@ function reducer(state: AppState, action: Action): AppState {
         ),
       };
 
-    case 'DELETE_SCHEDULED_SERVICE':
-      return {
-        ...state,
-        items: state.items.map(item =>
-          item.id === action.payload.itemId
-            ? {
-                ...item,
-                subItems: item.subItems.map(si =>
-                  si.id === action.payload.subItemId
-                    ? { ...si, scheduled: si.scheduled.filter(s => s.id !== action.payload.scheduleId) }
-                    : si
-                ),
-              }
-            : item
-        ),
-      };
+    case 'DELETE_SCHEDULED_SERVICE': {
+      const { itemId, subItemId, scheduleId } = action.payload;
+      return updateSchedule(state, itemId, subItemId, sub => removeScheduledService(sub, scheduleId));
+    }
 
     case 'ADD_NOTIFICATION':
       return {
@@ -340,7 +346,20 @@ function reducer(state: AppState, action: Action): AppState {
       };
 
     case 'CLEAR_NOTIFICATIONS':
-      return { ...state, notifications: [] };
+      return {
+        ...state,
+        items: state.items.map(item => ({
+          ...item,
+          subItems: item.subItems.map(sub => {
+            const nextDue = getNextDueDate(sub);
+            const hasCurrentAlert = nextDue && state.notifications.some(
+              n => n.itemId === item.id && n.subItemId === sub.id && n.dueDate === nextDue
+            );
+            return hasCurrentAlert ? clearDueAlert(sub, nextDue) : sub;
+          }),
+        })),
+        notifications: [],
+      };
 
     case 'ADD_POLICY':
       return {
@@ -427,11 +446,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             const existing = state.notifications.find(
               n => n.itemId === item.id && n.subItemId === sub.id && n.dueDate === nextDue
             );
-            if (!existing) {
+            const dismissed = sub.scheduled.some(s => s.dueDate === nextDue && s.notified);
+            if (!existing && !dismissed) {
               const daysUntil = Math.ceil(
                 (new Date(nextDue).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
               );
-              if (daysUntil <= 14) {
+              if (daysUntil <= ALERT_DAYS && isWithinWarningCap(sub, nextDue, ALERT_DAYS)) {
                 dispatch({
                   type: 'ADD_NOTIFICATION',
                   payload: {

@@ -1,4 +1,4 @@
-import { differenceInDays, parseISO, format, isValid, addDays, addMonths, addYears, startOfDay } from 'date-fns';
+import { differenceInCalendarDays, differenceInDays, parseISO, format, isValid, addDays, addMonths, addYears, startOfDay } from 'date-fns';
 import type { SubItem, ServiceStatus, MaintenanceItem, ServiceInterval, IntervalUnit } from './types';
 
 export interface HistoryEntry {
@@ -123,29 +123,135 @@ export function getNextDueDate(subItem: SubItem): string | null {
     return upcoming[0].dueDate;
   }
 
-  const interval = getEffectiveInterval(subItem);
-  if (interval && subItem.history.length > 0) {
-    const lastDate = getLastServiceDate(subItem);
-    if (lastDate) {
-      const d = parseISO(lastDate);
-      if (isValid(d)) {
-        return format(addInterval(d, interval), 'yyyy-MM-dd');
-      }
-    }
-  }
+  return getHistoryDueDate(subItem);
+}
 
-  return null;
+/** Latest completion plus the repeat interval, ignoring scheduled entries. */
+function getHistoryDueDate(subItem: SubItem): string | null {
+  const interval = getEffectiveInterval(subItem);
+  const lastDate = getLastServiceDate(subItem);
+  if (!interval || !lastDate) return null;
+  const d = parseISO(lastDate);
+  return isValid(d) ? toDateString(addInterval(d, interval)) : null;
+}
+
+function toDateString(date: Date): string {
+  return format(date, 'yyyy-MM-dd');
+}
+
+const DUE_SOON_DAYS = 30;
+const EARLY_COMPLETION_DAYS = 30;
+
+const approxDaysPerUnit: Record<IntervalUnit, number> = {
+  days: 1,
+  months: 30.4375,
+  years: 365.25,
+};
+
+/**
+ * Limits a warning period to half the repeat interval, so a frequent service
+ * is not flagged again right after it is completed.
+ */
+export function isWithinWarningCap(subItem: SubItem, dueDate: string, warningDays: number): boolean {
+  const interval = getEffectiveInterval(subItem);
+  if (!interval) return true;
+  const cap = (interval.value * approxDaysPerUnit[interval.unit]) / 2;
+  if (cap >= warningDays) return true;
+  return differenceInCalendarDays(parseISO(dueDate), new Date()) <= cap;
+}
+
+export function getDueStatus(subItem: SubItem, dueDate: string): 'overdue' | 'due-soon' | 'current' {
+  const daysUntil = daysFromNow(dueDate);
+  if (daysUntil < 0) return 'overdue';
+  if (daysUntil <= DUE_SOON_DAYS && isWithinWarningCap(subItem, dueDate, DUE_SOON_DAYS)) return 'due-soon';
+  return 'current';
 }
 
 export function getServiceStatus(subItem: SubItem): ServiceStatus {
   const nextDue = getNextDueDate(subItem);
-  if (!nextDue && subItem.history.length === 0) return 'no-history';
-  if (!nextDue) return 'current';
+  if (!nextDue) return subItem.history.length === 0 ? 'no-history' : 'current';
+  return getDueStatus(subItem, nextDue);
+}
 
-  const daysUntil = differenceInDays(parseISO(nextDue), new Date());
-  if (daysUntil < 0) return 'overdue';
-  if (daysUntil <= 30) return 'due-soon';
-  return 'current';
+/**
+ * Adds a scheduled entry for the first repeat after both today and the cleared
+ * date. Does nothing for one-time services, when another entry is still
+ * scheduled, or when completed history already gives a later date.
+ */
+function advanceRecurring(subItem: SubItem, clearedDue: string): SubItem {
+  const interval = getEffectiveInterval(subItem);
+  const start = parseISO(clearedDue.slice(0, 10));
+  if (!interval || subItem.scheduled.length > 0 || !isValid(start)) return subItem;
+
+  const today = toDateString(new Date());
+  const threshold = clearedDue > today ? clearedDue.slice(0, 10) : today;
+  const historyDue = getHistoryDueDate(subItem);
+  if (historyDue && historyDue > threshold) return subItem;
+
+  // Multiply from the start date so month-end dates do not drift.
+  let steps = 1;
+  let next = toDateString(addInterval(start, interval));
+  while (next <= threshold) {
+    steps += 1;
+    next = toDateString(addInterval(start, { ...interval, value: interval.value * steps }));
+  }
+  return {
+    ...subItem,
+    scheduled: [{ id: generateId(), dueDate: next, notes: '', notified: false, auto: true }],
+  };
+}
+
+/** Drops scheduled entries fulfilled by a completion already added to history. */
+export function clearCompletedSchedules(subItem: SubItem, completedOn: string): SubItem {
+  const completed = parseISO(completedOn.slice(0, 10));
+  if (!isValid(completed)) return subItem;
+
+  const interval = getEffectiveInterval(subItem);
+  let cutoff = toDateString(addDays(completed, EARLY_COMPLETION_DAYS));
+  let replacesAuto = false;
+  if (interval) {
+    const following = toDateString(addInterval(completed, interval));
+    if (following < cutoff) cutoff = following;
+    const isLatest = getLastServiceDate(subItem)?.slice(0, 10) === completedOn.slice(0, 10);
+    // A backfilled record whose next date has already passed is not a replacement.
+    replacesAuto = isLatest && following > toDateString(new Date());
+  }
+
+  return {
+    ...subItem,
+    scheduled: subItem.scheduled.filter(
+      s => s.dueDate.slice(0, 10) > cutoff && !(s.auto && replacesAuto)
+    ),
+  };
+}
+
+/** Removes a scheduled entry, moving a recurring service forward if it was due. */
+export function removeScheduledService(subItem: SubItem, scheduleId: string): SubItem {
+  const removed = subItem.scheduled.find(s => s.id === scheduleId);
+  if (!removed) return subItem;
+  const next = { ...subItem, scheduled: subItem.scheduled.filter(s => s.id !== scheduleId) };
+  return getDueStatus(subItem, removed.dueDate) === 'current'
+    ? next
+    : advanceRecurring(next, removed.dueDate);
+}
+
+/**
+ * Clears the alert for the current due date. Recurring services move forward;
+ * one-time services stay scheduled but do not raise the same alert again.
+ */
+export function clearDueAlert(subItem: SubItem, dueDate: string): SubItem {
+  if (!getEffectiveInterval(subItem)) {
+    return {
+      ...subItem,
+      scheduled: subItem.scheduled.map(s => s.dueDate === dueDate ? { ...s, notified: true } : s),
+    };
+  }
+  const today = toDateString(new Date());
+  const threshold = dueDate > today ? dueDate : today;
+  return advanceRecurring(
+    { ...subItem, scheduled: subItem.scheduled.filter(s => s.dueDate > threshold) },
+    dueDate,
+  );
 }
 
 export function getStatusColor(status: ServiceStatus): string {

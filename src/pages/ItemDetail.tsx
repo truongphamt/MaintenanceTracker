@@ -130,47 +130,6 @@ export default function ItemDetail() {
         <Stat label="Next due" value={next ? formatDate(next.due) : '—'} />
       </div>
 
-      <ItemNotes key={item.id} item={item} />
-
-      <section className="pt-6">
-        <div className="flex items-center justify-between border-b-2 border-gray-200 pb-2">
-          <h2 className="text-sm font-semibold text-gray-900">Schedules</h2>
-          <button
-            type="button"
-            onClick={() => setShowAdd(true)}
-            className="inline-flex items-center gap-1 text-sm font-medium text-primary-700 hover:underline"
-          >
-            <Plus size={14} /> Add schedule
-          </button>
-        </div>
-        {schedules.length === 0 ? (
-          <p className="border-b border-gray-200 py-4 text-sm text-gray-500">No recurring services. Add a schedule to get reminders.</p>
-        ) : (
-          schedules.map(sub => {
-            const interval = getEffectiveInterval(sub);
-            const last = getLastServiceDate(sub);
-            return (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => navigate(`/service/${item.id}/${sub.id}`)}
-                className="flex w-full items-center justify-between gap-3 border-b border-gray-200 py-3 text-left hover:bg-gray-50"
-              >
-                <div className="min-w-0">
-                  <div className="text-[15px] font-semibold text-gray-900">{sub.name}</div>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-gray-500">
-                    <span>{interval ? formatInterval(interval) : 'No repeat'}</span>
-                    <span>{last ? `Last ${formatDate(last)}` : 'No history'}</span>
-                    <StatusBadge status={getServiceStatus(sub)} />
-                  </div>
-                </div>
-                <ChevronRight size={16} className="shrink-0 text-gray-300" />
-              </button>
-            );
-          })
-        )}
-      </section>
-
       <section className="pt-6">
         <div className="flex items-center justify-between border-b-2 border-gray-200 pb-2">
           <h2 className="text-sm font-semibold text-gray-900">Insurance</h2>
@@ -217,6 +176,47 @@ export default function ItemDetail() {
               </button>
             </div>
           ))
+        )}
+      </section>
+
+      <ItemNotes key={item.id} item={item} />
+
+      <section className="pt-6">
+        <div className="flex items-center justify-between border-b-2 border-gray-200 pb-2">
+          <h2 className="text-sm font-semibold text-gray-900">Schedules</h2>
+          <button
+            type="button"
+            onClick={() => setShowAdd(true)}
+            className="inline-flex items-center gap-1 text-sm font-medium text-primary-700 hover:underline"
+          >
+            <Plus size={14} /> Add schedule
+          </button>
+        </div>
+        {schedules.length === 0 ? (
+          <p className="border-b border-gray-200 py-4 text-sm text-gray-500">No recurring services. Add a schedule to get reminders.</p>
+        ) : (
+          schedules.map(sub => {
+            const interval = getEffectiveInterval(sub);
+            const last = getLastServiceDate(sub);
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => navigate(`/service/${item.id}/${sub.id}`)}
+                className="flex w-full items-center justify-between gap-3 border-b border-gray-200 py-3 text-left hover:bg-gray-50"
+              >
+                <div className="min-w-0">
+                  <div className="text-[15px] font-semibold text-gray-900">{sub.name}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-gray-500">
+                    <span>{interval ? formatInterval(interval) : 'No repeat'}</span>
+                    <span>{last ? `Last ${formatDate(last)}` : 'No history'}</span>
+                    <StatusBadge status={getServiceStatus(sub)} />
+                  </div>
+                </div>
+                <ChevronRight size={16} className="shrink-0 text-gray-300" />
+              </button>
+            );
+          })
         )}
       </section>
 

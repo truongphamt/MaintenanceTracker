@@ -12,6 +12,7 @@ import Modal from '../components/Modal';
 import SwipeRow from '../components/SwipeRow';
 import AutoGrowTextarea from '../components/AutoGrowTextarea';
 import {
+  getDueStatus,
   getServiceStatus,
   getLastServiceDate,
   getNextDueDate,
@@ -19,6 +20,7 @@ import {
   daysFromNow,
   getEffectiveInterval,
   formatInterval,
+  removeScheduledService,
 } from '../utils';
 
 export default function ServiceDetail() {
@@ -96,6 +98,10 @@ export default function ServiceDetail() {
   const status = getServiceStatus(sub);
   const lastDate = getLastServiceDate(sub);
   const nextDue = getNextDueDate(sub);
+  const deletingSchedule = sub.scheduled.find(s => s.id === deleteScheduleId);
+  const dateAfterDelete = deletingSchedule && getEffectiveInterval(sub) && getDueStatus(sub, deletingSchedule.dueDate) !== 'current'
+    ? getNextDueDate(removeScheduledService(sub, deletingSchedule.id))
+    : null;
   const Icon =
     item.category === 'home' ? Home :
     item.category === 'car' ? Car :
@@ -250,7 +256,7 @@ export default function ServiceDetail() {
           <div className="flex items-center justify-between">
             <span className="text-sm text-gray-500">Next Due</span>
             <span className={`text-sm font-medium flex items-center gap-1 ${
-              daysFromNow(nextDue) < 0 ? 'text-danger-600' : daysFromNow(nextDue) <= 30 ? 'text-warning-600' : 'text-gray-700'
+              status === 'overdue' ? 'text-danger-600' : status === 'due-soon' ? 'text-warning-600' : 'text-gray-700'
             }`}>
               <Calendar size={13} /> {formatDate(nextDue)}
             </span>
@@ -489,6 +495,9 @@ export default function ServiceDetail() {
       <Modal open={deleteScheduleId !== null} onClose={() => setDeleteScheduleId(null)} title="Delete Scheduled Service">
         <div className="space-y-4">
           <p className="text-sm text-gray-600">Are you sure you want to delete this scheduled service? This cannot be undone.</p>
+          {dateAfterDelete && (
+            <p className="text-sm text-gray-600">This recurring service will move to its next date, <strong>{formatDate(dateAfterDelete)}</strong>, without being logged as completed.</p>
+          )}
           <div className="flex gap-3">
             <button onClick={() => setDeleteScheduleId(null)} className="flex-1 py-2.5 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition">Cancel</button>
             <button onClick={() => { if (deleteScheduleId) { dispatch({ type: 'DELETE_SCHEDULED_SERVICE', payload: { itemId: item.id, subItemId: sub.id, scheduleId: deleteScheduleId } }); setDeleteScheduleId(null); } }} className="flex-1 py-2.5 bg-danger-600 text-white rounded-lg text-sm font-semibold hover:bg-danger-500 transition">Delete</button>
